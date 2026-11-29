@@ -1,5 +1,6 @@
 import json
-from unittest.mock import patch
+from urllib.parse import urlparse
+from unittest.mock import Mock, patch
 
 import pytest
 import web
@@ -142,3 +143,49 @@ class TestListRecord:
                 description='',
                 seeds=[{'key': '/books/query1'}, {'key': '/books/query2'}],
             )
+
+
+def test_lists_add_post_ignores_conflicting_query(mock_site, monkeypatch):
+    """Exercise the route with mocked authorization/sequence and mock persistence."""
+    user_key = '/people/tester'
+    monkeypatch.setattr(mock_site, 'can_write', lambda key: key == user_key, raising=False)
+    sequence = Mock()
+    sequence.next_value.side_effect = (1, 2)
+    monkeypatch.setattr(mock_site, 'seq', sequence, raising=False)
+
+    app = web.application(
+        (lists.lists_add.path, 'lists_add'), {'lists_add': lists.lists_add}
+    )
+
+    def set_site(handler):
+        web.ctx.site = mock_site
+        return handler()
+
+    app.add_processor(set_site)
+    body = 'name=Body+list&description=Body+description&seeds--0--key=%2Fbooks%2FOL1M'
+    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+
+    baseline = app.request(
+        user_key + '/lists/add', method='POST', data=body, headers=headers
+    )
+    conflicting = app.request(
+        user_key + '/lists/add?name=Query+list&description=Query+description&seeds--0--key=%2Fbooks%2FOL2M',
+        method='POST',
+        data=body,
+        headers=headers,
+    )
+
+    assert baseline.status == conflicting.status == '303 See Other'
+    baseline_location = urlparse(baseline.headers['Location']).path
+    conflicting_location = urlparse(conflicting.headers['Location']).path
+    assert baseline_location == user_key + '/lists/OL1L'
+    assert conflicting_location == user_key + '/lists/OL2L'
+    baseline_list = mock_site.get(baseline_location)
+    conflicting_list = mock_site.get(conflicting_location)
+    assert (baseline_list.name, baseline_list.description) == (
+        conflicting_list.name,
+        conflicting_list.description,
+    ) == ('Body list', 'Body description')
+    assert [seed.key for seed in baseline_list.seeds] == [
+        seed.key for seed in conflicting_list.seeds
+    ] == ['/books/OL1M']
