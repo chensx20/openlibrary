@@ -60,17 +60,29 @@ class ListRecord:
             content_type = web.ctx.env.get('CONTENT_TYPE', '')
             media_type = content_type.partition(';')[0].strip().lower()
             if media_type == 'application/json':
-                submitted = json.loads(data)
+                try:
+                    submitted = json.loads(data)
+                except (json.JSONDecodeError, UnicodeDecodeError) as error:
+                    raise web.badrequest('Invalid JSON body.') from error
                 if not isinstance(submitted, dict):
                     raise web.badrequest('Expected a JSON object.')
+                if submitted.get('key') is not None and not isinstance(
+                    submitted['key'], str
+                ):
+                    raise web.badrequest('The list key must be a string or null.')
+                if any(
+                    not isinstance(submitted.get(field, ''), str)
+                    for field in ('name', 'description')
+                ):
+                    raise web.badrequest('List name and description must be strings.')
                 seeds = submitted.get('seeds', [])
                 if isinstance(seeds, str):
                     seeds = [seeds]
                 if not isinstance(seeds, list) or any(
                     not isinstance(seed, str)
-                    and (
-                        not isinstance(seed, dict)
-                        or not isinstance(seed.get('key'), str)
+                    and not (
+                        isinstance(seed, dict)
+                        and isinstance(seed.get('key'), str)
                     )
                     for seed in seeds
                 ):

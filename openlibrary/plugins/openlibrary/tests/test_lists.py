@@ -96,8 +96,19 @@ class TestListRecord:
             assert ListRecord.from_input().seeds == [{'key': '/books/OL1M'}]
             mock_input.assert_not_called()
 
-    @pytest.mark.parametrize('body', ['[]', '{"seeds":null}'])
-    def test_from_input_rejects_invalid_json_shapes(self, body):
+    @pytest.mark.parametrize(
+        'body',
+        [
+            '{',
+            '[]',
+            '{"key":[]}',
+            '{"name":[]}',
+            '{"description":{}}',
+            '{"seeds":null}',
+            '{"seeds":[{"key":[]}]}',
+        ],
+    )
+    def test_from_input_rejects_invalid_json_payloads(self, body):
         class InputHandler:
             def POST(self):
                 return ListRecord.from_input()
