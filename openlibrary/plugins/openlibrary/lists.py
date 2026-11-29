@@ -61,6 +61,20 @@ class ListRecord:
             media_type = content_type.partition(';')[0].strip().lower()
             if media_type == 'application/json':
                 submitted = json.loads(data)
+                if not isinstance(submitted, dict):
+                    raise web.badrequest('Expected a JSON object.')
+                seeds = submitted.get('seeds', [])
+                if isinstance(seeds, str):
+                    seeds = [seeds]
+                if not isinstance(seeds, list) or any(
+                    not isinstance(seed, str)
+                    and (
+                        not isinstance(seed, dict)
+                        or not isinstance(seed.get('key'), str)
+                    )
+                    for seed in seeds
+                ):
+                    raise web.badrequest('Seeds must be strings or objects with a key.')
             else:
                 form_data = {
                     key: (

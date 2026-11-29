@@ -1,6 +1,7 @@
 import json
 from unittest.mock import patch
 
+import pytest
 import web
 
 from openlibrary.plugins.openlibrary import lists
@@ -94,6 +95,22 @@ class TestListRecord:
         ):
             assert ListRecord.from_input().seeds == [{'key': '/books/OL1M'}]
             mock_input.assert_not_called()
+
+    @pytest.mark.parametrize('body', ['[]', '{"seeds":null}'])
+    def test_from_input_rejects_invalid_json_shapes(self, body):
+        class InputHandler:
+            def POST(self):
+                return ListRecord.from_input()
+
+        app = web.application(('/input', 'InputHandler'), locals())
+        response = app.request(
+            '/input',
+            method='POST',
+            data=body,
+            headers={'Content-Type': 'application/json'},
+        )
+
+        assert response.status == '400 Bad Request'
 
     def test_from_input_uses_query_when_body_is_empty(self):
         with (
