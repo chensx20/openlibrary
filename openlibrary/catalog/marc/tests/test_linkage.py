@@ -37,6 +37,32 @@ def test_linked_title_and_author(make_record):
     assert read_author_person(rec.get_fields('100')[0])['alternate_names'] == ['Alternate Name']
 
 
+def test_edition_includes_linked_main_author_alternate_name(make_record):
+    rec = make_record([
+        ('100', ['6', '880-01', 'a', 'Doe, Jane']),
+        ('245', ['a', 'A Title']),
+        ('880', ['6', '100-01/$1', 'a', 'Jane Doe']),
+    ])
+
+    edition = read_edition(rec)
+
+    assert edition['authors'][0]['name'] == 'Doe, Jane'
+    assert edition['authors'][0]['alternate_names'] == ['Jane Doe']
+
+
+def test_edition_includes_selected_linked_added_author_alternate_name(make_record):
+    rec = make_record([
+        ('245', ['a', 'A Title', 'c', 'Jane Doe']),
+        ('700', ['6', '880-01', 'a', 'Doe, Jane']),
+        ('880', ['6', '700-01/$1', 'a', 'Jane Doe']),
+    ])
+
+    edition = read_edition(rec)
+
+    assert edition['authors'][0]['name'] == 'Doe, Jane'
+    assert edition['authors'][0]['alternate_names'] == ['Jane Doe']
+
+
 @pytest.mark.parametrize('link', ['', '880', '880-0', '880-010', '880-01extra', '245-01'])
 def test_malformed_source_linkage(make_record, link):
     rec = make_record([('880', ['6', '245-01', 'a', 'Title'])])
