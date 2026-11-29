@@ -22,25 +22,8 @@ from openlibrary.plugins.openlibrary import lists  # noqa: F401
     not os.environ.get("OL_LISTS_TEST_DB"),
     reason="requires an isolated disposable PostgreSQL database",
 )
-def test_add_list_ignores_conflicting_query_and_persists_body():
-    web.config.db_parameters = {
-        "dbn": "postgres",
-        "db": os.environ["OL_LISTS_TEST_DB"],
-        "user": os.environ.get("OL_LISTS_TEST_DB_USER", "olpgtest"),
-        "host": os.environ.get("OL_LISTS_TEST_DB_HOST", "/tmp/ol-pgsock"),
-        "port": int(os.environ.get("OL_LISTS_TEST_DB_PORT", "55432")),
-    }
+def test_add_list_ignores_conflicting_query_and_persists_body(isolated_process_config):
     web.ctx.ip = "127.0.0.1"
-    ib_config.user_root = "/people/"
-    ib_config.secret_key = "disposable-test-key"
-    dbstore.default_schema = schema.get_schema()
-    server._infobase = None
-
-    app_config.site = "openlibrary.org"
-    app_config.infobase_parameters = {"type": "local"}
-    app_config.login_cookie_name = "session"
-    app_config.features = {"lists": "enabled"}
-    app_config.infobase = {"user_root": "/people/"}
     models.register_models()
 
     site = client.Site(client.connect(type="local"), "openlibrary.org")
@@ -53,25 +36,11 @@ def test_add_list_ignores_conflicting_query_and_persists_body():
 
     cookie = f"session={site._conn.get_auth_token()}"
     created = []
-    for suffix, query in (
-        ("body-only", ""),
-        (
-            "conflict",
-            "?"
-            + urlencode(
-                {
-                    "name": "query-name",
-                    "description": "query-description",
-                }
-            ),
-        ),
-    ):
-        body = urlencode(
-            {
-                "name": f"body-{suffix}",
-                "description": f"description-{suffix}",
-            }
-        )
+    body = urlencode({"name": "body-name", "description": "body-description"})
+    conflicting_query = "?" + urlencode(
+        {"name": "query-name", "description": "query-description"}
+    )
+    for query in ("", conflicting_query):
         response = delegate.app.request(
             "/people/admin/lists/add" + query,
             method="POST",
@@ -88,8 +57,8 @@ def test_add_list_ignores_conflicting_query_and_persists_body():
         list_response = delegate.app.request(key + ".json", headers={"Cookie": cookie})
         assert list_response.status == "200 OK"
         saved_list = json.loads(list_response.data)
-        assert saved_list["name"] == f"body-{suffix}"
-        assert saved_list["description"] == f"description-{suffix}"
+        assert saved_list["name"] == "body-name"
+        assert saved_list["description"] == "body-description"
 
     assert created[0] != created[1]
     assert (
@@ -103,3 +72,43 @@ def test_add_list_ignores_conflicting_query_and_persists_body():
     assert lists_response.status == "200 OK"
     listed_keys = {entry["url"] for entry in json.loads(lists_response.data)["entries"]}
     assert set(created).issubset(listed_keys)
+
+
+@pytest.fixture()
+def isolated_process_config(monkeypatch):
+    original_web_context = web.ctx.__dict__.copy()
+
+    monkeypatch.setattr(
+        web.config,
+        "db_parameters",
+        {
+            "dbn": "postgres",
+            "db": os.environ["OL_LISTS_TEST_DB"],
+            "user": os.environ.get("OL_LISTS_TEST_DB_USER", "olpgtest"),
+            "host": os.environ.get("OL_LISTS_TEST_DB_HOST", "/tmp/ol-pgsock"),
+            "port": int(os.environ.get("OL_LISTS_TEST_DB_PORT", "55432")),
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(ib_config, "user_root", "/people/")
+    monkeypatch.setattr(ib_config, "secret_key", "disposable-test-key")
+    monkeypatch.setattr(dbstore, "default_schema", schema.get_schema())
+    monkeypatch.setattr(server, "_infobase", None)
+    monkeypatch.setattr(
+        client, "_thing_class_registry", client._thing_class_registry.copy()
+    )
+
+    monkeypatch.setattr(app_config, "site", "openlibrary.org", raising=False)
+    monkeypatch.setattr(
+        app_config, "infobase_parameters", {"type": "local"}, raising=False
+    )
+    monkeypatch.setattr(app_config, "login_cookie_name", "session", raising=False)
+    monkeypatch.setattr(app_config, "features", {"lists": "enabled"}, raising=False)
+    monkeypatch.setattr(
+        app_config, "infobase", {"user_root": "/people/"}, raising=False
+    )
+
+    yield
+
+    web.ctx.__dict__.clear()
+    web.ctx.__dict__.update(original_web_context)
