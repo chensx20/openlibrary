@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 import random
 from typing import TypedDict
+from urllib.parse import parse_qs
 import web
 
 from infogami.utils import delegate
@@ -49,18 +50,62 @@ class ListRecord:
 
     @staticmethod
     def from_input():
-        i = utils.unflatten(
-            web.input(
-                key=None,
-                name='',
-                description='',
-                seeds=[],
-            )
-        )
+        defaults = {
+            'key': None,
+            'name': '',
+            'description': '',
+            'seeds': [],
+        }
+        if data := web.data():
+            content_type = web.ctx.env.get('CONTENT_TYPE', '')
+            media_type = content_type.partition(';')[0].strip().lower()
+            if media_type == 'application/json':
+                try:
+                    submitted = json.loads(data)
+                except (json.JSONDecodeError, UnicodeDecodeError) as error:
+                    raise web.badrequest('Invalid JSON body.') from error
+                if not isinstance(submitted, dict):
+                    raise web.badrequest('Expected a JSON object.')
+                if submitted.get('key') is not None and not isinstance(
+                    submitted['key'], str
+                ):
+                    raise web.badrequest('The list key must be a string or null.')
+                if any(
+                    not isinstance(submitted.get(field, ''), str)
+                    for field in ('name', 'description')
+                ):
+                    raise web.badrequest('List name and description must be strings.')
+                seeds = submitted.get('seeds', [])
+                if isinstance(seeds, str):
+                    seeds = [seeds]
+                if not isinstance(seeds, list) or any(
+                    not isinstance(seed, str)
+                    and not (
+                        isinstance(seed, dict)
+                        and isinstance(seed.get('key'), str)
+                    )
+                    for seed in seeds
+                ):
+                    raise web.badrequest('Seeds must be strings or objects with a key.')
+            else:
+                form_data = {
+                    key: (
+                        values
+                        if key == 'seeds' and len(values) > 1
+                        else values[0]
+                    )
+                    for key, values in parse_qs(bytes.decode(data)).items()
+                }
+                submitted = utils.unflatten(form_data)
+            i = defaults | submitted
+        else:
+            i = defaults | utils.unflatten(web.input())
+
+        seed_values = i['seeds'] if isinstance(i['seeds'], list) else [i['seeds']]
 
         normalized_seeds = [
             ListRecord.normalize_input_seed(seed)
-            for seed_list in i.seeds
+            for seed_list in seed_values
             for seed in (
                 seed_list.split(',') if isinstance(seed_list, str) else [seed_list]
             )
@@ -71,9 +116,9 @@ class ListRecord:
             if seed and (isinstance(seed, str) or seed.get('key'))
         ]
         return ListRecord(
-            key=i.key,
-            name=i.name,
-            description=i.description,
+            key=i['key'],
+            name=i['name'],
+            description=i['description'],
             seeds=normalized_seeds,
         )
 
