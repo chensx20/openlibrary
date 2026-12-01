@@ -226,18 +226,22 @@ def title_from_list(title_parts: list[str], delim: str = ' ') -> str:
 
 
 def read_title(rec):
-    fields = rec.get_fields('245') or rec.get_fields('740')
+    tag = '245'
+    fields = rec.get_fields(tag)
+    if not fields:
+        tag = '740'
+        fields = rec.get_fields(tag)
     if not fields:
         raise NoTitle('No Title found in either 245 or 740 fields.')
     # example MARC record with multiple titles:
     # https://openlibrary.org/show-marc/marc_western_washington_univ/wwu_bibs.mrc_revrev.mrc:299505697:862
     contents = fields[0].get_contents(['a', 'c', 'h'])
-    linkages = fields[0].get_contents(['6'])
+    linkages = fields[0].get_subfield_values(['6'])
     bnps = [f for f in fields[0].get_subfield_values(['b', 'n', 'p', 's']) if f]
     ret = {}
     title = alternate = None
-    if '6' in linkages:
-        alternate = rec.get_linkage('245', linkages['6'][0])
+    if linkages:
+        alternate = rec.get_linkage(tag, linkages[0])
     # MARC record with 245$a missing:
     # https://openlibrary.org/show-marc/marc_western_washington_univ/wwu_bibs.mrc_revrev.mrc:516779055:1304
     if 'a' in contents:
@@ -355,11 +359,11 @@ def read_pub_date(rec):
 
 
 def read_publisher(rec):
-    fields = (
-        rec.get_fields('260')
-        or rec.get_fields('264')[:1]
-        or [rec.get_linkage('260', '880')]
-    )
+    fields = rec.get_fields('260') or rec.get_fields('264')[:1]
+    if not fields:
+        for occurrence, field in rec.linked_fields('260'):
+            fields = [field]
+            break
     if not fields:
         return
     publisher = []
@@ -394,7 +398,7 @@ def read_author_person(field, tag: str = '100') -> dict | None:
     and returns an author import dict.
     """
     author = {}
-    contents = field.get_contents(['a', 'b', 'c', 'd', 'e', '6'])
+    contents = field.get_contents(['a', 'b', 'c', 'd', 'e'])
     if 'a' not in contents and 'c' not in contents:
         return None  # should at least be a name or title
     if 'd' in contents:
@@ -414,8 +418,9 @@ def read_author_person(field, tag: str = '100') -> dict | None:
     for subfield, field_name in subfields:
         if subfield in contents:
             author[field_name] = name_from_list(contents[subfield])
-    if '6' in contents:  # alternate script name exists
-        if link := field.rec.get_linkage(tag, contents['6'][0]):
+    linkages = field.get_subfield_values(['6'])
+    if linkages:  # alternate script name exists
+        if link := field.rec.get_linkage(tag, linkages[0]):
             if alt_name := link.get_subfield_values(['a']):
                 author['alternate_names'] = [name_from_list(alt_name)]
     return author
